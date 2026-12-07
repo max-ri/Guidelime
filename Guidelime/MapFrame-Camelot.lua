@@ -65,20 +65,16 @@ local function decorateQuestRow(frame)
 	end
 end
 
-local function scanFrame(frame, depth)
-	if not frame or depth > 5 then return end
-	decorateQuestRow(frame)
-	if frame.GetChildren then
-		for _, child in ipairs({frame:GetChildren()}) do scanFrame(child, depth + 1) end
-	end
-end
-
 function MF.update()
 	if not addon.dataLoaded or not QS.scannedQuests or not GuidelimeData then return end
 	if not GuidelimeData.showQuestLevels and not GuidelimeData.showQuestIds and not GuidelimeData.showTooltips then return end
-	-- Quest UI is loaded on demand and its exact parent differs between client builds.
-	-- Search the map frame descendants for quest rows carrying a quest ID.
-	if WorldMapFrame then scanFrame(WorldMapFrame, 0) end
+	-- Only title rows have quest IDs and display the quest title. Objective rows can
+	-- share that ID, and scanning them can cache objective text as the base title.
+	local scrollFrame = WorldMapFrame and WorldMapFrame.QuestScrollFrame or QuestScrollFrame
+	local titlePool = scrollFrame and scrollFrame.titleFramePool
+	if titlePool and titlePool.EnumerateActive then
+		for frame in titlePool:EnumerateActive() do decorateQuestRow(frame) end
+	end
 end
 
 local function install()
