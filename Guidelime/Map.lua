@@ -52,6 +52,7 @@ local function createIconFrame(t, index)
     f:SetPoint("CENTER", 0, 0)
     f:EnableMouse(false)
 	f:SetScript("OnEnter", function(self) 
+		self.tooltip = M.getMapIconTooltip(self.mapIcon)
 		if self.tooltip ~= nil and self.tooltip ~= "" then 
 			GameTooltip:SetOwner(self, "ANCHOR_RIGHT",0,-32)
 			GameTooltip:SetText(self.tooltip); GameTooltip:Show()
@@ -107,6 +108,8 @@ local function createMapIcon(t, i)
 	M.mapIcons[t][i] = {}
 	M.mapIcons[t][i].map = createIconFrame(t, i)
 	M.mapIcons[t][i].minimap = createIconFrame(t, i)
+	M.mapIcons[t][i].map.mapIcon = M.mapIcons[t][i]
+	M.mapIcons[t][i].minimap.mapIcon = M.mapIcons[t][i]
 	M.mapIcons[t][i].index = i
 	M.mapIcons[t][i].inUse = false
 	return M.mapIcons[t][i]
@@ -161,6 +164,15 @@ function M.getMapTooltip(element)
 	return tooltip
 end
 
+-- There can be hundreds of icons and they are updated often. Therefore the tooltip is only created when it is shown.
+function M.getMapIconTooltip(mapIcon)
+	local tooltips = {}
+	for _, element in ipairs(mapIcon.elements or {}) do
+		tooltips[#tooltips + 1] = M.getMapTooltip(element)
+	end
+	return table.concat(tooltips, "\n")
+end
+
 function M.addMapIcon(element, highlight, active)
 	if element.x == nil or element.y == nil or element.mapID == nil then return end	
 	local mapIcon = getMapIcon(element.markerTyp or element.t, element, highlight)
@@ -174,14 +186,8 @@ function M.addMapIcon(element, highlight, active)
 	else
 		M.lastActiveIndex = mapIcon.index
 	end
-	local tooltip = M.getMapTooltip(element)
-	if not mapIcon.inUse then
-		mapIcon.map.tooltip = tooltip
-		mapIcon.minimap.tooltip = tooltip
-	elseif tooltip ~= nil then
-		mapIcon.map.tooltip = (mapIcon.map.tooltip or "") .. "\n" .. tooltip
-		mapIcon.minimap.tooltip = (mapIcon.minimap.tooltip or "") .. "\n" .. tooltip
-	end
+	if not mapIcon.inUse then mapIcon.elements = {} end
+	table.insert(mapIcon.elements, element)
 	if element.t == "GOTO" and element.step and element.step.gotoIndexes and element.step.gotoIndexes[mapIcon.index] then return end
 	mapIcon.instance = element.instance
 	mapIcon.wx = element.wx
