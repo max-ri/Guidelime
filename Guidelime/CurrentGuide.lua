@@ -77,13 +77,13 @@ local function migrateOldProgressData()
 end
 
 function CG.loadCurrentGuide(reset)
+	addon.finishBackgroundTasks()
 
 	local guide = addon.guides[GuidelimeDataChar.currentGuide]
 	
-	CG.quests = {}
-	CG.questIds = {}
-
 	if guide == nil then
+		CG.quests = {}
+		CG.questIds = {}
 		if addon.debugging then
 			print("LIME: available guides:")
 			for name in pairs(addon.guides) do
@@ -99,26 +99,37 @@ function CG.loadCurrentGuide(reset)
 		return
 	end
 	
-	if not CG.currentGuide or guide.group ~= CG.currentGuide.group then QS.resetScannedQuests() end
-
-	CG.currentGuide = {}
-	CG.currentGuide.name = GuidelimeDataChar.currentGuide
-	CG.currentGuide.steps = {}
-	CG.currentGuide.next = guide.next
-	CG.currentGuide.group = guide.group
+	-- The guide might be loaded in the background (see addon.runInBackground). Therefore it only replaces the previous one when it is complete.
+	local currentGuide = {}
+	currentGuide.name = GuidelimeDataChar.currentGuide
+	currentGuide.steps = {}
+	currentGuide.next = guide.next
+	currentGuide.group = guide.group
+	local quests = {}
+	local questIds = {}
+	local function setCurrentGuide()
+		if not CG.currentGuide or currentGuide.group ~= CG.currentGuide.group then QS.resetScannedQuests() end
+		CG.currentGuide = currentGuide
+		CG.quests = quests
+		CG.questIds = questIds
+	end
 	
 	guide = GP.parseGuide(guide, guide.group)
-	if guide == nil then return end
+	if guide == nil then
+		setCurrentGuide()
+		return
+	end
 	addon.guides[GuidelimeDataChar.currentGuide] = guide
 	if guide.unknownQuests > 0 and D.flavor ~= "CLASSIC" and addon.dataSource == "DB" then
 		if D.flavor == "TBC" then
-			CG.currentGuide.steps = {{elements = {{text = 
+			currentGuide.steps = {{elements = {{text =
 				(addon.QUESTIE.isDataSourceInstalled() or addon.CLASSIC_CODEX.isDataSourceInstalled()) and L.ERROR_TBC_DATA_SOURCE or L.ERROR_TBC_DATA_SOURCE_INSTALL
 			}}}}
 		else
-			CG.currentGuide.steps = {{elements = {{text = (addon.QUESTIE.isDataSourceInstalled()) and L.ERROR_DATA_SOURCE or L.ERROR_DATA_SOURCE_INSTALL}}}}
+			currentGuide.steps = {{elements = {{text = (addon.QUESTIE.isDataSourceInstalled()) and L.ERROR_DATA_SOURCE or L.ERROR_DATA_SOURCE_INSTALL}}}}
 		end
-		CG.currentGuide.next = nil
+		currentGuide.next = nil
+		setCurrentGuide()
 		return
 	end
 
@@ -128,7 +139,7 @@ function CG.loadCurrentGuide(reset)
 	if guide.next ~= nil then
 		local i = 1
 		for _, next in ipairs(guide.next) do
-			local g = addon.guides[CG.currentGuide.group .. " " .. next]
+			local g = addon.guides[currentGuide.group .. " " .. next]
 			if g ~= nil and D.applies(g) and (g.reputation == nil or D.isRequiredReputation(g.reputation, g.repMin, g.repMax)) then
 				local step = {text = ((i == 1) and L.GUIDE_NEXT or L.GUIDE_NEXT_ALT):format("[LI" .. next .. "]"), startPos = 0, line = guide.lines, guide = guide}
 				table.insert(guide.steps, step)
@@ -141,6 +152,7 @@ function CG.loadCurrentGuide(reset)
 	local completed = QT.GetQuestsCompleted()
 	local lastGoto
 	for _, step in ipairs(guide.steps) do
+		addon.yield()
 		local loadLine = D.applies(step)
 		local filteredElements = {}
 		for _, element in ipairs(step.elements) do
@@ -155,8 +167,8 @@ function CG.loadCurrentGuide(reset)
 		step.elements = filteredElements
 		if #step.elements == 0 then loadLine = false end
 		if loadLine then
-			table.insert(CG.currentGuide.steps, step)
-			step.index = #CG.currentGuide.steps
+			table.insert(currentGuide.steps, step)
+			step.index = #currentGuide.steps
 			local i = 1
 			while i <= #step.elements do
 				local element = step.elements[i]
@@ -173,29 +185,29 @@ function CG.loadCurrentGuide(reset)
 					lastGoto = element
 				end
 				if element.questId ~= nil then
-					if CG.quests[element.questId] == nil then CG.quests[element.questId] = {} end
-					if not D.contains(CG.questIds, element.questId) then table.insert(CG.questIds, element.questId) end 
-					CG.quests[element.questId].title = element.title
-					CG.quests[element.questId].completed = completed[element.questId] ~= nil and completed[element.questId]
-					CG.quests[element.questId].finished = CG.quests[element.questId].completed
+					if quests[element.questId] == nil then quests[element.questId] = {} end
+					if not D.contains(questIds, element.questId) then table.insert(questIds, element.questId) end
+					quests[element.questId].title = element.title
+					quests[element.questId].completed = completed[element.questId] ~= nil and completed[element.questId]
+					quests[element.questId].finished = quests[element.questId].completed
 					if QT.getQuestPrequests(element.questId) ~= nil then
 						for _, id in ipairs(QT.getQuestPrequests(element.questId)) do
 							if QT.getQuestApplies(id) then
-								if CG.quests[id] == nil then CG.quests[id] = {} end
-								CG.quests[id].completed = completed[id] ~= nil and completed[id]
-								if CG.quests[id].followup == nil then CG.quests[id].followup = {} end
-								table.insert(CG.quests[id].followup, element.questId)
+								if quests[id] == nil then quests[id] = {} end
+								quests[id].completed = completed[id] ~= nil and completed[id]
+								if quests[id].followup == nil then quests[id].followup = {} end
+								table.insert(quests[id].followup, element.questId)
 							end
 						end
 					end
-					if CG.quests[element.questId].lastStep == nil then CG.quests[element.questId].lastStep = {} end
-					CG.quests[element.questId].lastStep[element.t] = element
-					if element.t == "COMPLETE" and CG.quests[element.questId].objectives == nil then
-						CG.quests[element.questId].objectives = {}
+					if quests[element.questId].lastStep == nil then quests[element.questId].lastStep = {} end
+					quests[element.questId].lastStep[element.t] = element
+					if element.t == "COMPLETE" and quests[element.questId].objectives == nil then
+						quests[element.questId].objectives = {}
 						local objectives = QT.getQuestObjectives(element.questId)
 						if objectives ~= nil then
 							for i, objective in ipairs(objectives) do
-								CG.quests[element.questId].objectives[i] = {type = objective.type, desc = objective.names[1]}
+								quests[element.questId].objectives[i] = {type = objective.type, desc = objective.names[1]}
 							end
 						end
 					end
@@ -254,6 +266,7 @@ function CG.loadCurrentGuide(reset)
 			step.available = true
 		end
 	end
+	setCurrentGuide()
 
 	if GuidelimeDataChar.progress[GuidelimeDataChar.currentGuide] == nil then
 		GuidelimeDataChar.progress[GuidelimeDataChar.currentGuide] = {}
@@ -279,6 +292,16 @@ function CG.loadCurrentGuide(reset)
 	CC.parseCustomLuaCode()
 	
 	QS.scanGuideQuests(guide.name)
+end
+
+-- load the current guide again without freezing the game, e.g. because additional data has become available
+function CG.reloadInBackground(prepare)
+	addon.runInBackground(function()
+		if prepare then prepare() end
+		CG.loadCurrentGuide(false)
+		EV.updateFromQuestLog()
+		MW.updateMainFrame()
+	end)
 end
 
 function CG.addElement(newElement, element, offset, keepIndex)
@@ -1224,6 +1247,7 @@ function CG.updateStepsText()
 	--if addon.debugging then print("LIME: update step texts") end
 	if MW.mainFrame == nil then return end
 	if CG.currentGuide == nil then return end
+	if addon.postponeUpdate() then return end
 	for i in ipairs(CG.currentGuide.steps) do
 		CG.updateStepText(i)
 	end
@@ -1264,6 +1288,7 @@ end
 function CG.updateSteps(completedIndexes)
 	if MW.mainFrame == nil then return end
 	if CG.currentGuide == nil then return end
+	if addon.postponeUpdate() then return end
 	if F.showingTooltip then GameTooltip:Hide(); F.showingTooltip = false end
 
 	local customCodeData = CC.customCodeData

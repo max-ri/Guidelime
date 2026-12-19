@@ -526,6 +526,7 @@ end
 
 function MW.updateMainFrame(reset)
 	if MW.mainFrame == nil or not GuidelimeDataChar.mainFrameShowing or not QT.isDataSourceReady() then return end
+	if addon.postponeUpdate() then return end
 	if addon.debugging then print("LIME: updating main frame") end
 
 	if F.showingTooltip then GameTooltip:Hide(); F.showingTooltip = false end
@@ -653,6 +654,7 @@ function MW.updateMainFrame(reset)
 		local pinnedPrev
 		MW.pinnedBottomStep = nil
 		for i, step in ipairs(CG.currentGuide.steps) do
+			addon.yield()
 			if ((not step.completed and (not step.skip or not step.available)) or GuidelimeDataChar.showCompletedSteps) and
 				(step.available or GuidelimeDataChar.showUnavailableSteps) and
 				(step.active or step.completed or step.skip or GuidelimeDataChar.showUpcomingSteps) and
@@ -974,6 +976,7 @@ function MW.showMainFrame()
 		if EV.firstLogUpdate then
 			EV.updateFromQuestLog()
 			MW.updateMainFrame()
+			addon.yield()
 		end
 		
 		if QUESTIE.waitingForQuestie then
@@ -1002,6 +1005,7 @@ function MW.showMainFrame()
 end
 
 function MW.hideMainFrame()
+	addon.finishBackgroundTasks()
 	if MW.mainFrame ~= nil then MW.mainFrame:Hide() end
 	if MW.ongoingFrame ~= nil then MW.ongoingFrame:Hide() end
 	M.removeMapIcons()

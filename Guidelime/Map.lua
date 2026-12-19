@@ -456,7 +456,7 @@ function M.updateArrow(frame, elapsed)
 		if lastZone and zone ~= lastZone then EV.recordMarker("Player entering " .. (DM.zoneNames[zone] or zone)) end
 		lastZone = zone
 	end
-	if M.arrowFrame == nil then return end
+	if M.arrowFrame == nil or addon.isLoading() then return end
 	if not MW.mainFrame or not MW.mainFrame:IsShown() or not GuidelimeDataChar.showArrow then 
 		if M.arrowFrame:IsShown() then M.arrowFrame:Hide() end
 		M.clearTomTomWaypoint()
@@ -596,6 +596,7 @@ end
 
 function M.updateStepsMapIcons()
 	if E.isEditorShowing() or CG.currentGuide == nil then return end
+	if addon.postponeUpdate() then return end
 	M.removeMapIcons()
 	M.lastActiveIndex = nil
 	local arrowElement

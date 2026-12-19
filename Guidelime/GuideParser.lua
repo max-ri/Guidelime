@@ -149,6 +149,7 @@ function GP.parseGuide(guide, group, strict, nameOnly)
 	end
 	guide.currentZone = nil
 	for i, step in ipairs(guide.steps) do
+		addon.yield()
 		if not GP.parseLine(step, guide, strict, nameOnly) then return end
 	end
 	if group ~= nil and group:sub(1,10) == "Guidelime_" then

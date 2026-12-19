@@ -147,6 +147,7 @@ end
 
 function G.loadGuide(name)
 	if addon.debugging then print("LIME: load guide", name) end
+	addon.finishBackgroundTasks()
 
 	local previousGuide = GuidelimeDataChar.currentGuide
 	GuidelimeDataChar.currentGuide = name
@@ -194,7 +195,7 @@ local function selectGuide(name)
 end
 
 function G.showGuides()
-	if not addon.dataLoaded then loadData() end
+	if not addon.dataLoaded then addon.loadData() end
 
 	if G.isGuidesShowing() then
 		G.guidesFrame:Hide()

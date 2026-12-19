@@ -137,6 +137,7 @@ local function calculateClusters(positions)
 	--local time
 	--if addon.debugging then time = debugprofilestop() end
 	for i = 1, #positions do 
+		addon.yield()
 		local pos = selectFurthestPosition(positions, clusters, nearestClusters)
 		--if addon.debugging then print("LIME: found position", pos.wx, pos.wy, pos.instance) end
 		pos.selected = true

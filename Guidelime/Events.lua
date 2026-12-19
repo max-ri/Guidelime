@@ -72,8 +72,10 @@ function EV.frame:PLAYER_LOGIN()
 	local wowVersion, _, _, uiVersion = GetBuildInfo()
 	EV.recordMarker(table.concat({UnitName("player")}, " ") .. " (" .. D.race .. " " .. D.class .. " level " .. D.level .. ") logged in (" .. D.flavor .. (D.isHardcore() and " HC " or " ") .. wowVersion .. " UI " .. uiVersion .. " Guidelime " .. version .. ")")
 	C_Timer.After(2, function()
-		if not addon.dataLoaded then addon.loadData() end
-		if GuidelimeDataChar.mainFrameShowing then MW.showMainFrame() end
+		addon.runInBackground(function()
+			if not addon.dataLoaded then addon.loadData() end
+			if GuidelimeDataChar.mainFrameShowing then MW.showMainFrame() end
+		end)
 	end)
 end
 
@@ -901,11 +903,7 @@ function EV.frame:SPELL_DATA_LOAD_RESULT(spellId, success)
 	if SP.reloadOnSpellData and success then
 		if addon.debugging then print("LIME: SPELL_DATA_LOAD_RESULT", spellId, success) end
 		SP.reloadOnSpellData = false
-		CG.loadCurrentGuide(false)
-		EV.updateFromQuestLog()
-		if GuidelimeDataChar.mainFrameShowing then
-			MW.updateMainFrame()
-		end
+		CG.reloadInBackground()
 	end
 end
 
