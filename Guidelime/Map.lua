@@ -442,6 +442,7 @@ function M.updateTomTomArrow()
 	end
 end
 
+local ARROW_TEXT_INTERVAL = 0.5 -- seconds
 M.updateArrowCount = 0
 function M.updateArrow(frame, elapsed)
 	D.wx, D.wy, D.instance = HBD:GetPlayerWorldPosition()
@@ -456,7 +457,7 @@ function M.updateArrow(frame, elapsed)
 		if lastZone and zone ~= lastZone then EV.recordMarker("Player entering " .. (DM.zoneNames[zone] or zone)) end
 		lastZone = zone
 	end
-	if M.arrowFrame == nil then return end
+	if M.arrowFrame == nil or addon.isLoading() then return end
 	if not MW.mainFrame or not MW.mainFrame:IsShown() or not GuidelimeDataChar.showArrow then 
 		if M.arrowFrame:IsShown() then M.arrowFrame:Hide() end
 		M.clearTomTomWaypoint()
@@ -564,7 +565,15 @@ function M.updateArrow(frame, elapsed)
 		end
 	end
 	if M.arrowFrame.element and M.arrowFrame.element.step then 
-		CG.updateStepText(M.arrowFrame.element.step.index) 
+		-- update the arrow icon within the text of the current step
+		local iconText = M.getArrowIconText()
+		M.arrowTextElapsed = (M.arrowTextElapsed or 0) + (elapsed or 0)
+		if iconText ~= M.arrowIconText or M.arrowFrame.element ~= M.arrowTextElement or M.arrowTextElapsed > ARROW_TEXT_INTERVAL then
+			M.arrowIconText = iconText
+			M.arrowTextElement = M.arrowFrame.element
+			M.arrowTextElapsed = 0
+			CG.updateStepText(M.arrowFrame.element.step.index)
+		end
 	end
 	if not M.arrowFrame:IsShown() then M.arrowFrame:Show() end
 	M.updateArrowCount = M.updateArrowCount + 1
@@ -596,6 +605,7 @@ end
 
 function M.updateStepsMapIcons()
 	if E.isEditorShowing() or CG.currentGuide == nil then return end
+	if addon.postponeUpdate() then return end
 	M.removeMapIcons()
 	M.lastActiveIndex = nil
 	local arrowElement
@@ -639,6 +649,6 @@ function M.updateStepsMapIcons()
 			end
 		end
 	end
-	M.showArrow(arrowElement or activeGoto) 
 	M.showMapIcons()
+	M.showArrow(arrowElement or activeGoto)
 end

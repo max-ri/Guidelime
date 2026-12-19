@@ -50,21 +50,35 @@ local function addToCluster(wx, wy, cluster, dist)
 end
 
 -- approximation in order to find a position equally far away from previous clusters
-local function selectFurthestPosition(positions, clusters)
+-- All summands are positive. Therefore a position is out as soon as its sum reaches the best one found so far. Usually the nearest cluster is
+-- enough to tell, so it is remembered in nearestClusters (an initially empty table to be passed on each call for the same positions) and checked first.
+local function selectFurthestPosition(positions, clusters, nearestClusters)
 	local maxPos, maxDist
 	for _, pos in ipairs(positions) do
 		if pos.wx and not pos.selected then
-			if clusters[pos.instance] == nil then return pos end
-			local dist = 0
-			for _, cluster in ipairs(clusters[pos.instance]) do
-				if cluster.wx == pos.wx and cluster.wy == pos.wy then
-					dist = nil
-				elseif dist ~= nil then
-					dist = dist + 1 / ((cluster.wx - pos.wx) * (cluster.wx - pos.wx) + (cluster.wy - pos.wy) * (cluster.wy - pos.wy)) 
+			local list = clusters[pos.instance]
+			if list == nil then return pos end
+			local wx, wy = pos.wx, pos.wy
+			local nearest = maxDist ~= nil and nearestClusters[pos]
+			if not nearest or 1 / ((nearest.wx - wx) * (nearest.wx - wx) + (nearest.wy - wy) * (nearest.wy - wy)) < maxDist then
+				local dist = 0
+				local max = 0
+				for _, cluster in ipairs(list) do
+					if cluster.wx == wx and cluster.wy == wy then
+						dist = nil
+						break
+					end
+					local d = 1 / ((cluster.wx - wx) * (cluster.wx - wx) + (cluster.wy - wy) * (cluster.wy - wy))
+					if d > max then
+						max = d
+						nearestClusters[pos] = cluster
+					end
+					dist = dist + d
+					if maxDist ~= nil and dist >= maxDist then break end
 				end
-			end
-			if maxDist == nil or (dist ~= nil and dist < maxDist) then
-				maxPos, maxDist = pos, dist
+				if maxDist == nil or (dist ~= nil and dist < maxDist) then
+					maxPos, maxDist = pos, dist
+				end
 			end
 		end
 	end
@@ -72,23 +86,17 @@ local function selectFurthestPosition(positions, clusters)
 	return maxPos
 end
 
-local function convertClusterCoordinates(clusters)
-	for instance, list in pairs(clusters) do
-		for i = 1, #list do
-			local cluster = list[i]
-			if cluster ~= nil then
-				cluster.x, cluster.y, cluster.zone = PT.GetZoneCoordinatesFromWorld(cluster.wx, cluster.wy, cluster.instance)
-				if not cluster.x then
-					if addon.debugging then print("LIME: error transforming (" .. cluster.wx .. "," .. cluster.wy .. "," .. cluster.instance .. ") into zone coordinates") end
-					table.remove(list, i)
-					i = i - 1
-				end
-			end
-		end
+-- returns false if the cluster is not within any zone
+local function convertClusterCoordinates(cluster)
+	if not cluster.converted then
+		cluster.x, cluster.y, cluster.zone = PT.GetZoneCoordinatesFromWorld(cluster.wx, cluster.wy, cluster.instance)
+		cluster.converted = true
+		if not cluster.x and addon.debugging then print("LIME: error transforming (" .. cluster.wx .. "," .. cluster.wy .. "," .. cluster.instance .. ") into zone coordinates") end
 	end
+	return cluster.x ~= nil
 end
 
-local function selectBestCluster(clusters, currentPos)
+local function findBestCluster(clusters, currentPos)
 	local maxCluster
 	local count = 0
 	for instance, list in pairs(clusters) do
@@ -111,18 +119,31 @@ local function selectBestCluster(clusters, currentPos)
 	return maxCluster
 end
 
+-- finding the zone for a position is slow; therefore this is only done for the selected cluster and not for all of them
+local function selectBestCluster(clusters, currentPos)
+	local cluster = findBestCluster(clusters, currentPos)
+	while cluster ~= nil and not convertClusterCoordinates(cluster) do
+		for i, c in ipairs(clusters[cluster.instance]) do
+			if c == cluster then table.remove(clusters[cluster.instance], i); break end
+		end
+		cluster = findBestCluster(clusters, currentPos)
+	end
+	return cluster
+end
+
 local function calculateClusters(positions)
 	local clusters = {}
+	local nearestClusters = {}
 	--local time
 	--if addon.debugging then time = debugprofilestop() end
 	for i = 1, #positions do 
-		local pos = selectFurthestPosition(positions, clusters)
+		addon.yield()
+		local pos = selectFurthestPosition(positions, clusters, nearestClusters)
 		--if addon.debugging then print("LIME: found position", pos.wx, pos.wy, pos.instance) end
 		pos.selected = true
 		local cluster, dist = findCluster(clusters, pos.wx, pos.wy, pos.instance)
 		addToCluster(pos.wx, pos.wy, cluster, dist)
 	end
-	convertClusterCoordinates(clusters)
 	return clusters
 end
 
@@ -135,7 +156,6 @@ local function calculateNoClusters(positions)
 		if clusters[pos.instance] == nil then clusters[pos.instance] = {} end
 		table.insert(clusters[pos.instance], pos)
 	end
-	convertClusterCoordinates(clusters)
 	return clusters
 end
 
@@ -215,8 +235,9 @@ function PT.getPositionsLimited(positions, maxNumber, onlyWorld)
 			positions2[i] = nil
 		end
 		-- fill up with positions spread out
+		local nearestClusters = {}
 		for i = #positions2 + 1, maxNumber do 
-			local pos = selectFurthestPosition(positions, clusters)
+			local pos = selectFurthestPosition(positions, clusters, nearestClusters)
 			pos.selected = true
 			if clusters[pos.instance] == nil then clusters[pos.instance] = {} end
 			table.insert(clusters[pos.instance], {wx = pos.wx, wy = pos.wy, count = 1, instance = pos.instance})

@@ -315,6 +315,9 @@ end
 local function setStepSearchHighlight(stepFrame, highlighted)
 	if stepFrame == nil or stepFrame.textBox == nil then return end
 	stepFrame.searchHighlight = highlighted
+	local color = highlighted and "highlighted" or stepFrame.optionalStep and "optional" or "none"
+	if stepFrame.color == color then return end
+	stepFrame.color = color
 	if highlighted then
 		stepFrame.textBox:SetBackdropColor(0.2, 0.6, 0.2, 1)
 	elseif stepFrame.optionalStep then
@@ -524,21 +527,83 @@ local function updateOngoingFrameHeight()
 	end)
 end
 
+function MW.updateStepCheckbox(stepFrame, step)
+	local checked = step.completed or step.skip or false
+	local enabled = not step.completed or step.skip or false
+	if stepFrame.checked ~= checked then
+		stepFrame.checked = checked
+		stepFrame:SetChecked(checked)
+	end
+	if stepFrame.enabled ~= enabled then
+		stepFrame.enabled = enabled
+		stepFrame:SetEnabled(enabled)
+	end
+end
+
+-- With long guides there are hundreds of steps and most of them usually stay where they are. Therefore only change what is different from the last time.
+local function setStepFramePosition(stepFrame, parent, anchor, anchorPoint, x, width)
+	if stepFrame.parent ~= parent then
+		stepFrame.parent = parent
+		if stepFrame:GetParent() ~= parent then stepFrame:SetParent(parent) end
+	end
+	if stepFrame.anchor ~= anchor or stepFrame.anchorPoint ~= anchorPoint or stepFrame.anchorX ~= x then
+		stepFrame.anchor, stepFrame.anchorPoint, stepFrame.anchorX = anchor, anchorPoint, x
+		stepFrame:ClearAllPoints()
+		stepFrame:SetPoint("TOPLEFT", anchor, anchorPoint, x, -MW.GAP)
+	end
+	if stepFrame.textWidth ~= width then
+		stepFrame.textWidth = width
+		stepFrame.textBox:SetWidth(width)
+	end
+end
+
+local function hideUnusedStepFrames()
+	for _, stepFrame in pairs(MW.mainFrame.steps) do
+		if stepFrame.shown and not stepFrame.visible then
+			stepFrame.shown = false
+			stepFrame:Hide()
+		end
+	end
+end
+
+-- get a text box for a message at the end of the guide; frames cannot be deleted therefore they are used again
+local function getMessageFrame(i, text, onClick)
+	if MW.mainFrame.messageFrames == nil then MW.mainFrame.messageFrames = {} end
+	local message = MW.mainFrame.messageFrames[i]
+	if message == nil then
+		message = F.addMultilineText(MW.mainFrame.scrollChild, nil, nil, nil, function(self, button)
+			if (button == "RightButton") then
+				MW.showContextMenu()
+			else
+				self.onClick()
+			end
+		end)
+		MW.mainFrame.messageFrames[i] = message
+	end
+	message.onClick = onClick
+	message:SetText(text)
+	message:SetWidth(MW.mainFrame.scrollChild:GetWidth() - 20)
+	message:SetFont(MW.getFontPath(), GuidelimeDataChar.mainFrameFontSize, "")
+	message:Hide()
+	return message
+end
+
 function MW.updateMainFrame(reset)
 	if MW.mainFrame == nil or not GuidelimeDataChar.mainFrameShowing or not QT.isDataSourceReady() then return end
+	if addon.postponeUpdate() then return end
 	if addon.debugging then print("LIME: updating main frame") end
 
 	if F.showingTooltip then GameTooltip:Hide(); F.showingTooltip = false end
 	if MW.mainFrame.steps == nil then
 		MW.mainFrame.steps = {}
 	else
-		for _, step in pairs(MW.mainFrame.steps) do
-			if step.visible then
-				step.visible = false
-				step:Hide()
-			end
+		for _, stepFrame in pairs(MW.mainFrame.steps) do
+			stepFrame.visible = false
 		end
-		if reset then MW.mainFrame.steps = {} end
+		if reset then
+			hideUnusedStepFrames()
+			MW.mainFrame.steps = {}
+		end
 	end
 	if MW.mainFrame.message ~= nil then
 		for _, message in ipairs(MW.mainFrame.message) do
@@ -557,14 +622,8 @@ function MW.updateMainFrame(reset)
 	
 	if CG.currentGuide == nil or CG.currentGuide.name == nil then
 		if addon.debugging then print("LIME: No guide loaded") end
-		MW.mainFrame.message[1] = F.addMultilineText(MW.mainFrame.scrollChild, L.NO_GUIDE_LOADED, MW.mainFrame.scrollChild:GetWidth() - 20, nil, function(self, button)
-			if (button == "RightButton") then
-				MW.showContextMenu()
-			else
-				G.showGuides()
-			end
-		end)
-		MW.mainFrame.message[1]:SetFont(MW.getFontPath(), GuidelimeDataChar.mainFrameFontSize, "")
+		hideUnusedStepFrames()
+		MW.mainFrame.message[1] = getMessageFrame(1, L.NO_GUIDE_LOADED, function() G.showGuides() end)
 		MW.mainFrame.message[1]:SetPoint("TOPLEFT", MW.mainFrame.scrollChild, "TOPLEFT", 10, -15)
 		MW.mainFrame.message[1]:Show()
 	else
@@ -593,42 +652,18 @@ function MW.updateMainFrame(reset)
 					else
 						msg = L.GUIDE_NEXT_ALT:format(MW.COLOR_WHITE .. next .. "|r")
 					end
-					MW.mainFrame.message[i] = F.addMultilineText(MW.mainFrame.scrollChild, msg, MW.mainFrame.scrollChild:GetWidth() - 20, nil, function(self, button)
-						if (button == "RightButton") then
-							MW.showContextMenu()
-						else
-							G.loadGuide(CG.currentGuide.group .. " " .. next)
-						end
-					end)
-					MW.mainFrame.message[i]:SetFont(MW.getFontPath(), GuidelimeDataChar.mainFrameFontSize, "")
-					MW.mainFrame.message[i]:Hide()
+					MW.mainFrame.message[i] = getMessageFrame(i, msg, function() G.loadGuide(CG.currentGuide.group .. " " .. next) end)
 					i = i + 1
 				end
 			end
 		end
 		local guide = addon.guides[CG.currentGuide.name]
 		if #MW.mainFrame.message == 0 then
-			MW.mainFrame.message[1] = F.addMultilineText(MW.mainFrame.scrollChild, L.GUIDE_FINISHED .. " " .. L.GUIDE_LOAD_ANOTHER, MW.mainFrame.scrollChild:GetWidth() - 20, nil, function(self, button)
-				if (button == "RightButton") then
-					MW.showContextMenu()
-				else
-					G.showGuides()
-				end
-			end)
-			MW.mainFrame.message[1]:SetFont(MW.getFontPath(), GuidelimeDataChar.mainFrameFontSize, "")
-			MW.mainFrame.message[1]:Hide()
+			MW.mainFrame.message[1] = getMessageFrame(1, L.GUIDE_FINISHED .. " " .. L.GUIDE_LOAD_ANOTHER, function() G.showGuides() end)
 			if demo then
-				MW.mainFrame.message[2] = F.addMultilineText(MW.mainFrame.scrollChild, 
+				MW.mainFrame.message[2] = getMessageFrame(2,
 					string.format(L.DOWNLOAD_FULL_GUIDE, guide.downloadMinLevel, guide.downloadMaxLevel, guide.download, "\n|cFFAAAAAA" .. guide.downloadUrl), 
-					MW.mainFrame.scrollChild:GetWidth() - 20, nil, function(self, button)
-					if (button == "RightButton") then
-						MW.showContextMenu()
-					else
-						F.showUrlPopup(guide.downloadUrl) 
-					end
-				end)
-				MW.mainFrame.message[2]:SetFont(MW.getFontPath(), GuidelimeDataChar.mainFrameFontSize, "")
-				MW.mainFrame.message[2]:Hide()
+					function() F.showUrlPopup(guide.downloadUrl) end)
 			end
 		end
 		
@@ -651,8 +686,11 @@ function MW.updateMainFrame(reset)
 		clearLayout()
 		local prev
 		local pinnedPrev
+		local textWidth = MW.mainFrame.scrollChild:GetWidth() - 40
+		local pinnedTextWidth = MW.ongoingFrame:GetWidth() - 48
 		MW.pinnedBottomStep = nil
 		for i, step in ipairs(CG.currentGuide.steps) do
+			addon.yield()
 			if ((not step.completed and (not step.skip or not step.available)) or GuidelimeDataChar.showCompletedSteps) and
 				(step.available or GuidelimeDataChar.showUnavailableSteps) and
 				(step.active or step.completed or step.skip or GuidelimeDataChar.showUpcomingSteps) and
@@ -662,15 +700,18 @@ function MW.updateMainFrame(reset)
 				if stepFrame == nil then
 					stepFrame = F.addCheckbox(MW.mainFrame.scrollChild, nil, "")
 					stepFrame:SetScript("OnClick", function()
+						stepFrame.checked = stepFrame:GetChecked()
 						if not stepFrame:GetChecked() or stepFrame.skipText == nil or stepFrame.skipText == "" then
 							CG.setStepSkip(stepFrame:GetChecked(), i)
 							CG.updateSteps()
 						else
 							stepFrame:SetChecked(false)
+							stepFrame.checked = false
 							local _, lines = stepFrame.skipText:gsub("\n", "\n")
 							--if addon.debugging then print("LIME: " .. stepFrame.skipText .. lines) end
 							F.createPopupFrame(stepFrame.skipText, function()
 								stepFrame:SetChecked(true)
+								stepFrame.checked = true
 								CG.setStepSkip(true, i)
 								CG.updateSteps()
 							end, true, 120 + lines * 10):Show()
@@ -688,42 +729,42 @@ function MW.updateMainFrame(reset)
 						bgFile = "Interface\\AddOns\\" .. addonName .. "\\Icons\\TitleHighlight",
 						tile = false, edgeSize = 1
 					})
+					stepFrame.textBox:SetPoint("TOPLEFT", stepFrame, "TOPLEFT", 35, -9)
 					setStepSearchHighlight(stepFrame, false)
 					MW.mainFrame.steps[i] = stepFrame
 				end
-				stepFrame.textBox:SetPoint("TOPLEFT", stepFrame, "TOPLEFT", 35, -9)
-				stepFrame.textBox:SetWidth(MW.mainFrame.scrollChild:GetWidth() - 40)
-				stepFrame:SetAlpha(1)
-				stepFrame:Show()
+				if stepFrame.faded then
+					stepFrame:SetAlpha(1)
+					stepFrame.faded = false
+				end
 				stepFrame.visible = true
 				stepFrame.optionalStep = step.optional and not step.completeWithNext
 				if GuidelimeDataChar.pinOngoingSteps ~= "DISABLED" and step.active and stepFrame.optionalStep then
 					if GuidelimeDataChar.pinOngoingSteps == "PINNED" then
-						if stepFrame:GetParent() ~= MW.mainFrame.pinnedStepsFrame then stepFrame:SetParent(MW.mainFrame.pinnedStepsFrame) end
-						stepFrame:ClearAllPoints()
-						stepFrame:SetPoint("TOPLEFT", pinnedPrev or MW.mainFrame.pinnedStepsFrame, pinnedPrev and "BOTTOMLEFT" or "TOPLEFT", pinnedPrev and -35 or 0, -MW.GAP)
+						setStepFramePosition(stepFrame, MW.mainFrame.pinnedStepsFrame, pinnedPrev or MW.mainFrame.pinnedStepsFrame, pinnedPrev and "BOTTOMLEFT" or "TOPLEFT", pinnedPrev and -35 or 0, textWidth)
 					else
-						if stepFrame:GetParent() ~= MW.ongoingFrame then stepFrame:SetParent(MW.ongoingFrame) end
-						stepFrame:ClearAllPoints()
-						stepFrame:SetPoint("TOPLEFT", pinnedPrev or MW.ongoingFrame, pinnedPrev and "BOTTOMLEFT" or "TOPLEFT", pinnedPrev and -35 or 4, -MW.GAP)
-						stepFrame.textBox:SetWidth(MW.ongoingFrame:GetWidth() - 48)
+						setStepFramePosition(stepFrame, MW.ongoingFrame, pinnedPrev or MW.ongoingFrame, pinnedPrev and "BOTTOMLEFT" or "TOPLEFT", pinnedPrev and -35 or 4, pinnedTextWidth)
 					end
 					pinnedPrev = stepFrame.textBox
 					MW.pinnedBottomStep = stepFrame
 				else
-					if stepFrame:GetParent() ~= MW.mainFrame.scrollChild then stepFrame:SetParent(MW.mainFrame.scrollChild) end
-					stepFrame:ClearAllPoints()
-					stepFrame:SetPoint("TOPLEFT", prev or MW.mainFrame.scrollChild, prev and "BOTTOMLEFT" or "TOPLEFT", prev and -35 or 0, -MW.GAP)
+					setStepFramePosition(stepFrame, MW.mainFrame.scrollChild, prev or MW.mainFrame.scrollChild, prev and "BOTTOMLEFT" or "TOPLEFT", prev and -35 or 0, textWidth)
 					prev = stepFrame.textBox
 				end
-				stepFrame:SetChecked(step.completed or step.skip)
-				stepFrame:SetEnabled(not step.completed or step.skip)
-
-				stepFrame.textBox:Show()
+				MW.updateStepCheckbox(stepFrame, step)
 				setStepSearchHighlight(stepFrame, stepFrame.searchHighlight)
-				CG.updateStepText(i)
+				-- texts of steps which are shown already are updated by CG.updateStepsText()
+				if step.active or not stepFrame.shown or stepFrame.step ~= step then
+					stepFrame.step = step
+					CG.updateStepText(i)
+				end
+				if not stepFrame.shown then
+					stepFrame.shown = true
+					stepFrame:Show()
+				end
 			end
 		end
+		hideUnusedStepFrames()
 		if not MW.pinnedBottomStep or GuidelimeDataChar.pinOngoingSteps == "DISABLED" then
 			MW.mainFrame.pinnedStepsFrame:Hide()
 			MW.ongoingFrame:Hide()
@@ -767,6 +808,7 @@ function MW.updateMainFrame(reset)
 			if MW.mainFrame.searchMatch == nil then CG.scrollToFirstActive() end
 		end)
 		if MW.mainFrame.waitMessage ~= nil then MW.mainFrame.waitMessage:Hide() end
+		CG.updateStepsText()
 		if addon.debugging then print("LIME: updateMainFrame " .. math.floor(debugprofilestop() - time) .. " ms"); time = debugprofilestop() end
 	end
 end
@@ -974,6 +1016,7 @@ function MW.showMainFrame()
 		if EV.firstLogUpdate then
 			EV.updateFromQuestLog()
 			MW.updateMainFrame()
+			addon.yield()
 		end
 		
 		if QUESTIE.waitingForQuestie then
@@ -1002,6 +1045,7 @@ function MW.showMainFrame()
 end
 
 function MW.hideMainFrame()
+	addon.finishBackgroundTasks()
 	if MW.mainFrame ~= nil then MW.mainFrame:Hide() end
 	if MW.ongoingFrame ~= nil then MW.ongoingFrame:Hide() end
 	M.removeMapIcons()

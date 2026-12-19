@@ -92,6 +92,69 @@ addon.icons = {
 addon.guides = {}
 addon.dataLoaded = false
 
+-- Loading a long guide can take more than a second. In order not to freeze the game for that long it is done in the background, i.e. spread over
+-- several frames: addon.yield() is called regularly while loading and pauses until the next frame as soon as the time for this frame is used up.
+-- Note that it cannot be called within a gsub or pcall function. Outside of a background task it does nothing.
+local BACKGROUND_MS_PER_FRAME = 8
+local backgroundTasks = {}
+local backgroundRunning = false
+local backgroundTimer = false
+local backgroundFrameEnd
+local updateMissed = false
+
+function addon.yield()
+	if backgroundFrameEnd and debugprofilestop() >= backgroundFrameEnd then coroutine.yield() end
+end
+
+local function resumeBackgroundTask(maxTime)
+	local task = backgroundTasks[1]
+	backgroundFrameEnd = maxTime and debugprofilestop() + maxTime
+	backgroundRunning = true
+	local success, err = coroutine.resume(task)
+	backgroundRunning = false
+	backgroundFrameEnd = nil
+	if coroutine.status(task) == "dead" then table.remove(backgroundTasks, 1) end
+	if #backgroundTasks == 0 and updateMissed then
+		updateMissed = false
+		if addon.CG.quests ~= nil then addon.EV.updateFromQuestLog() end
+		addon.MW.updateMainFrame()
+	end
+	if not success then geterrorhandler()(err) end
+end
+
+local function continueInBackground()
+	if #backgroundTasks > 0 then resumeBackgroundTask(BACKGROUND_MS_PER_FRAME) end
+	backgroundTimer = #backgroundTasks > 0
+	if backgroundTimer then C_Timer.After(0, continueInBackground) end
+end
+
+function addon.runInBackground(func)
+	table.insert(backgroundTasks, coroutine.create(func))
+	if not backgroundTimer then
+		backgroundTimer = true
+		C_Timer.After(0, continueInBackground)
+	end
+end
+
+-- complete everything that is still being loaded in the background right now, e.g. because the player is already selecting another guide
+function addon.finishBackgroundTasks()
+	while #backgroundTasks > 0 and not backgroundRunning do resumeBackgroundTask() end
+end
+
+-- While a guide is still being loaded in the background the window must not be updated since the data is incomplete.
+-- postponeUpdate() returns true in this case and makes sure that it is done when loading is finished.
+function addon.isLoading()
+	return #backgroundTasks > 0 and not backgroundRunning
+end
+
+function addon.postponeUpdate()
+	if addon.isLoading() then
+		updateMissed = true
+		return true
+	end
+	return false
+end
+
 function Guidelime.registerGuide(guide, group)
 	guide = addon.GP.parseGuide(guide, group, nil, true)
 	if guide == nil then error("There were errors parsing the guide \"" .. guide.name .. "\"") end
@@ -104,6 +167,9 @@ function Guidelime.registerGuide(guide, group)
 end
 
 function addon.loadData()
+	addon.finishBackgroundTasks()
+	if addon.dataLoaded then return end
+
 	local defaultOptions = {
 		debugging = false,
 		recordedSteps = {},
@@ -337,6 +403,7 @@ function addon.loadData()
 
 	addon.CG.loadCurrentGuide(false)
 
+	addon.yield()
 	--addon.G.fillGuides()
 	addon.O.fillOptions()
 

@@ -95,14 +95,17 @@ GP.codes = {
 GP.codesReverse = {}
 for k, v in pairs(GP.codes) do GP.codesReverse[v] = k end
 
+GP.superCodes = {
+	ACCEPT = "QUEST",
+	TURNIN = "QUEST",
+	COMPLETE = "QUEST",
+	SKIP = "QUEST",
+	PICKUP = "QUEST",
+	WORK = "QUEST",
+}
+
 function GP.getSuperCode(code)
-	if code == "ACCEPT" then return "QUEST" end
-	if code == "TURNIN" then return "QUEST" end
-	if code == "COMPLETE" then return "QUEST" end
-	if code == "SKIP" then return "QUEST" end
-	if code == "PICKUP" then return "QUEST" end
-	if code == "WORK" then return "QUEST" end
-	return code
+	return GP.superCodes[code] or code
 end
 
 function GP.parseGuide(guide, group, strict, nameOnly)
@@ -146,6 +149,7 @@ function GP.parseGuide(guide, group, strict, nameOnly)
 	end
 	guide.currentZone = nil
 	for i, step in ipairs(guide.steps) do
+		addon.yield()
 		if not GP.parseLine(step, guide, strict, nameOnly) then return end
 	end
 	if group ~= nil and group:sub(1,10) == "Guidelime_" then

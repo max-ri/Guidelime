@@ -59,6 +59,7 @@ function QT.resetCachedQuestData()
 	QT.questPrequests = nil
 	QT.questOneOfPrequests = nil
 	QT.questApplies = nil
+	QT.questMinimumLevel = nil
 	QT.npcNames = nil
 	QT.itemNames = nil
 	QT.objectNames = nil
@@ -144,9 +145,20 @@ function QT.getQuestLevel(id)
 end
 
 function QT.getQuestMinimumLevel(id)
-	if addon.dataSource == "QUESTIE" then return QUESTIE.getQuestMinimumLevel(id) end
-	if addon.dataSource == "CLASSIC_CODEX" then return CLASSIC_CODEX.getQuestMinimumLevel(id) end
-	if DB.questsDB[id] ~= nil then return DB.questsDB[id].req	end
+	if id == nil then return end
+	if QT.questMinimumLevel == nil then QT.questMinimumLevel = {} end
+	if QT.questMinimumLevel[id] ~= nil then return QT.questMinimumLevel[id] end
+
+	local result
+	if addon.dataSource == "QUESTIE" then
+		result = QUESTIE.getQuestMinimumLevel(id)
+	elseif addon.dataSource == "CLASSIC_CODEX" then
+		result = CLASSIC_CODEX.getQuestMinimumLevel(id)
+	elseif DB.questsDB[id] ~= nil then
+		result = DB.questsDB[id].req
+	end
+	QT.questMinimumLevel[id] = result
+	return result
 end
 
 function QT.getQuestSeries(id)
