@@ -1050,23 +1050,34 @@ local function updateStepAvailability(i, changedIndexes, scheduled)
 	if step.available ~= wasAvailable then changedIndexes[i] = true end
 end
 
-local function updateStepActivation(i, changedIndexes)
-	local step = CG.currentGuide.steps[i]
-	step.active = not step.completed and not step.skip and step.available and D.hasRequirements(step)
-	if step.active then
-		for j, pstep in ipairs(CG.currentGuide.steps) do
-			if j == i then break end
-			if not pstep.optional and not pstep.skip and not pstep.completed and pstep.available and D.hasRequirements(pstep) then
-				step.active = false
-				break
-			end
-		end
-	end
-	if step.active ~= step.wasActive then changedIndexes[i] = true end
+local function canBeActive(step)
+	return not step.completed and not step.skip and step.available and D.hasRequirements(step)
 end
+
+local function hasPreviousStepToDo(i)
+	for j = 1, i - 1 do
+		local step = CG.currentGuide.steps[j]
+		if not step.optional and canBeActive(step) then return true end
+	end
+	return false
+end
+
+-- previousStepToDo: whether there is a step before this one which is not optional and has to be done first
+-- returns the same for the following step
+local function updateStepActivation(i, changedIndexes, previousStepToDo)
+	local step = CG.currentGuide.steps[i]
+	local canActivate = canBeActive(step)
+	step.active = canActivate and not previousStepToDo
+	if step.active ~= step.wasActive then changedIndexes[i] = true end
+	return previousStepToDo or (canActivate and not step.optional) or false
+end
+
+local updateCount = 0
 
 local function updateStepsCompletionAndActivation(completedIndexes)
 	--if addon.debugging then print("LIME: update steps completion") end
+	updateCount = updateCount + 1
+	local thisUpdate = updateCount
 	CG.currentGuide.unavailableQuests = {}
 
 	-- Long guides can cause many complete rescans here. On newer Classic
@@ -1089,13 +1100,19 @@ local function updateStepsCompletionAndActivation(completedIndexes)
 		local numNew = D.length(completedIndexes) + D.length(activatedIndexes)
 		local scheduled = {ACCEPT = {}, COMPLETE = {}, TURNIN = {}, SKIP = {}}
 		local activePrev = {}
+		local previousStepToDo = false
 		
 		for i, step in ipairs(CG.currentGuide.steps) do
 			if not step.skip then
 				updateStepCompletion(i, completedIndexes, playerIsAlive)
 				updateStepAvailability(i, completedIndexes, scheduled)
+				if thisUpdate ~= updateCount then
+					-- completing the step has already triggered another update which might have changed previous steps as well
+					thisUpdate = updateCount
+					previousStepToDo = hasPreviousStepToDo(i)
+				end
 			end
-			updateStepActivation(i, activatedIndexes)
+			previousStepToDo = updateStepActivation(i, activatedIndexes, previousStepToDo)
 		end
 		stable = (numNew == D.length(completedIndexes) + D.length(activatedIndexes))
 	until stable or (MAX_COMPLETION_PASSES ~= nil and pass >= MAX_COMPLETION_PASSES)
@@ -1110,10 +1127,7 @@ local function updateStepsCompletionAndActivation(completedIndexes)
 	if MW.mainFrame.steps ~= nil then
 		for i, step in ipairs(CG.currentGuide.steps) do
 			local frame = MW.mainFrame.steps[i]
-			if frame ~= nil and frame.visible then
-				frame:SetChecked(step.completed or step.skip)
-				frame:SetEnabled(not step.completed or step.skip)
-			end
+			if frame ~= nil and frame.visible then MW.updateStepCheckbox(frame, step) end
 		end
 	end
 	
@@ -1136,6 +1150,7 @@ local function keepFading()
 				if step.fading < 0 then step.fading = 0 end
 				if MW.mainFrame.steps ~= nil and MW.mainFrame.steps[i] ~= nil and MW.mainFrame.steps[i].visible then
 					MW.mainFrame.steps[i]:SetAlpha(step.fading)
+					MW.mainFrame.steps[i].faded = true
 				end
 				isFading = true
 			end
@@ -1145,7 +1160,7 @@ local function keepFading()
 		C_Timer.After(0.1, function()
 			keepFading()
 		end)
-	elseif update and (not GuidelimeDataChar.showCompletedSteps or not GuidelimeDataChar.showUnavailableSteps or not GuidelimeDataChar.showUpcomingSteps or GuidelimeDataChar.pinOngoingSteps ~= "DISABLED") then
+	elseif update then
 		MW.updateMainFrame()
 	end
 end
@@ -1250,13 +1265,40 @@ function CG.isQuestObjectiveActive(questId, searchObjectives, filterObjective)
 	return found
 end
 
+-- Updating the texts of all steps of a long guide takes several milliseconds. Only the current steps are updated immediately; the others follow during the next frames.
+local TEXT_UPDATE_MS_PER_FRAME = 2
+local textUpdateIndex = 0
+local textUpdatesRemaining = 0
+local textUpdateTimer = false
+
+local function continueUpdateStepsText()
+	local count = CG.currentGuide ~= nil and CG.currentGuide.steps ~= nil and #CG.currentGuide.steps or 0
+	if MW.mainFrame == nil or count == 0 then textUpdatesRemaining = 0 end
+	if textUpdatesRemaining > count then textUpdatesRemaining = count end
+	if not addon.postponeUpdate() then
+		local frameEnd = debugprofilestop() + TEXT_UPDATE_MS_PER_FRAME
+		while textUpdatesRemaining > 0 and debugprofilestop() < frameEnd do
+			textUpdateIndex = textUpdateIndex % count + 1
+			textUpdatesRemaining = textUpdatesRemaining - 1
+			CG.updateStepText(textUpdateIndex)
+		end
+	end
+	textUpdateTimer = textUpdatesRemaining > 0
+	if textUpdateTimer then C_Timer.After(0, continueUpdateStepsText) end
+end
+
 function CG.updateStepsText()
 	--if addon.debugging then print("LIME: update step texts") end
 	if MW.mainFrame == nil then return end
 	if CG.currentGuide == nil then return end
 	if addon.postponeUpdate() then return end
-	for i in ipairs(CG.currentGuide.steps) do
-		CG.updateStepText(i)
+	for i, step in ipairs(CG.currentGuide.steps) do
+		if step.active or step.fading ~= nil then CG.updateStepText(i) end
+	end
+	textUpdatesRemaining = #CG.currentGuide.steps
+	if not textUpdateTimer then
+		textUpdateTimer = true
+		C_Timer.After(0, continueUpdateStepsText)
 	end
 end
 
@@ -1323,9 +1365,10 @@ function CG.updateSteps(completedIndexes)
 	--if addon.debugging then print("LIME: fadeoutStep " .. math.floor(debugprofilestop() - time) .. " ms"); time = debugprofilestop() end
 	local scrollToFirstActive = updateFirstActiveIndex()
 	--if addon.debugging then print("LIME: updateFirstActiveIndex " .. math.floor(debugprofilestop() - time) .. " ms"); time = debugprofilestop() end
+	-- update buttons first since the raid markers assigned to targets are also shown in map tooltips
+	AB.updateButtons()
 	M.updateStepsMapIcons()
 	--if addon.debugging then print("LIME: updateStepsMapIcons " .. math.floor(debugprofilestop() - time) .. " ms"); time = debugprofilestop() end
-	AB.updateButtons()
 	CG.updateStepsText()
 	if scrollToFirstActive then	CG.scrollToFirstActive() end
 	--if addon.debugging then print("LIME: updateStepsText " .. math.floor(debugprofilestop() - time) .. " ms"); time = debugprofilestop() end
