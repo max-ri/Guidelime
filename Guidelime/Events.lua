@@ -87,19 +87,21 @@ function EV.frame:PLAYER_LEVEL_UP(level)
 		D.xpMax = UnitXPMax("player")
 		if addon.debugging then print("LIME: You reached level " .. D.level .. ". Grats! new xp max is " .. D.xpMax) end
 		EV.recordStep("[XP " .. level .. "]")
-		CG.updateSteps()
+		EV.queueUpdate("steps")
+		EV.queueUpdate("mainFrame") -- the colors of levels in the title and of the next guide
 	end)
 end
 
 EV.frame:RegisterEvent('PLAYER_XP_UPDATE')
 function EV.frame:PLAYER_XP_UPDATE(level)
 	D.xp = UnitXP("player")
-	CG.updateSteps()
+	EV.queueUpdate("steps")
 end
 
 EV.frame:RegisterEvent('UPDATE_FACTION')
 function EV.frame:UPDATE_FACTION(level)
-	MW.updateMainFrame()
+	-- reputation only matters when it is required for a step or for the next guide
+	if CG.currentGuide ~= nil and CG.currentGuide.usesReputation then EV.queueUpdate("mainFrame") end
 end
 
 function EV.updateFromQuestLog()
@@ -218,7 +220,9 @@ function EV.updateFromQuestLog()
 	return checkCompleted, questChanged, questFound, questRemoved
 end
 
+-- returns true if the steps were updated
 local function doQuestUpdate()
+	local updated = false
 	D.xp = UnitXP("player")
 	D.xpMax = UnitXPMax("player")
 	D.wx, D.wy, D.instance = HBD:GetPlayerWorldPosition()
@@ -229,6 +233,7 @@ local function doQuestUpdate()
 		if EV.firstLogUpdate == nil then
 			if addon.debugging then print("LIME: first quest log update") end
 			MW.updateMainFrame()
+			updated = true
 		else
 			if not questChanged then
 				if D.contains(CG.currentGuide.steps, function(s) return not s.skip and not s.completed and s.active and s.xp ~= nil end) then 
@@ -239,6 +244,7 @@ local function doQuestUpdate()
 			if checkCompleted then
 				if questFound then
 					CG.updateSteps()
+					updated = true
 				end
 				C_Timer.After(0.1, function() 
 					local completed = QT.GetQuestsCompleted()
@@ -260,18 +266,44 @@ local function doQuestUpdate()
 				end)
 			elseif questChanged then 
 				CG.updateSteps() 
+				updated = true
 			elseif questFound then
 				CG.updateStepsText()
 			end
 		end
 	end
 	EV.firstLogUpdate = true
+	return updated
+end
+
+-- Some events are fired several times at once, e.g. UPDATE_FACTION for each of the six factions of the Steamwheedle Cartel when killing a single mob.
+-- Therefore only update once in the next frame.
+local queuedUpdates
+
+local function doQueuedUpdates()
+	local updates = queuedUpdates
+	queuedUpdates = nil
+	local updated = updates.questLog and doQuestUpdate()
+	if updates.mainFrame and GuidelimeDataChar.mainFrameShowing then
+		MW.updateMainFrame()
+	elseif updates.steps and not updated then
+		CG.updateSteps()
+	end
+end
+
+-- typ is either "steps", "mainFrame" or "questLog"
+function EV.queueUpdate(typ)
+	if queuedUpdates == nil then
+		queuedUpdates = {}
+		C_Timer.After(0, doQueuedUpdates)
+	end
+	queuedUpdates[typ] = true
 end
 
 EV.frame:RegisterEvent('QUEST_LOG_UPDATE')
 function EV.frame:QUEST_LOG_UPDATE()
 	if addon.debugging then print ("LIME: QUEST_LOG_UPDATE") end
-	doQuestUpdate()
+	EV.queueUpdate("questLog")
 end
 
 function EV.isQuestAuto(option, id)

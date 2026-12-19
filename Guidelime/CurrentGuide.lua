@@ -151,6 +151,11 @@ function CG.loadCurrentGuide(reset)
 
 	local completed = QT.GetQuestsCompleted()
 	local lastGoto
+	currentGuide.usesReputation = guide.reputation ~= nil
+	for _, next in ipairs(guide.next or {}) do
+		local g = addon.guides[currentGuide.group .. " " .. next]
+		if g ~= nil and g.reputation ~= nil then currentGuide.usesReputation = true end
+	end
 	for _, step in ipairs(guide.steps) do
 		addon.yield()
 		local loadLine = D.applies(step)
@@ -169,10 +174,12 @@ function CG.loadCurrentGuide(reset)
 		if loadLine then
 			table.insert(currentGuide.steps, step)
 			step.index = #currentGuide.steps
+			if step.reputation ~= nil then currentGuide.usesReputation = true end
 			local i = 1
 			while i <= #step.elements do
 				local element = step.elements[i]
 				element.available = true
+				if element.t == "REPUTATION" then currentGuide.usesReputation = true end
 
 				if element.t == "ACCEPT" or element.t == "COMPLETE" or element.t == "TURNIN" or element.t == "XP" or element.t == "REPUTATION" or element.t == "SPELL" or element.t == "LEARN" or element.t == "SKILL" then
 					if step.manual == nil then step.manual = false end
