@@ -192,7 +192,6 @@ function PT.getQuestPositionsLimited(id, typ, index, maxNumber, onlyWorld)
 end	
 
 function PT.getPositionsLimited(positions, maxNumber, onlyWorld)
-	local clusters = {}
 	if maxNumber > 0 and #positions > maxNumber then
 		local positions2 = {}
 		local wy, wx, _, instance = UnitPosition("player")
@@ -206,21 +205,40 @@ function PT.getPositionsLimited(positions, maxNumber, onlyWorld)
 					if minDist[i] == nil or minDist[i] > dist then
 						table.insert(minDist, i, dist)
 						table.insert(positions2, i, pos)
+						minDist[closestCount + 1] = nil
+						positions2[closestCount + 1] = nil
 						break
 					end
 				end
 			end
 		end
-		for i = closestCount + 1, #positions2 do
-			positions2[i] = nil
-		end
-		-- fill up with positions spread out
+		-- fill up with positions spread out, i.e. always add the position furthest away from the ones added before
+		-- closeness is the sum of 1 / distance^2 to these; each time only the last added position needs to be considered
+		local closeness = {}
+		local hasPosition = {}
+		local last
 		for i = #positions2 + 1, maxNumber do 
-			local pos = selectFurthestPosition(positions, clusters)
-			pos.selected = true
-			if clusters[pos.instance] == nil then clusters[pos.instance] = {} end
-			table.insert(clusters[pos.instance], {wx = pos.wx, wy = pos.wy, count = 1, instance = pos.instance})
-			table.insert(positions2, pos)
+			local best, bestCloseness, otherInstance
+			for j, pos in ipairs(positions) do
+				if pos.wx and not pos.selected then
+					if not hasPosition[pos.instance] then
+						if not otherInstance then otherInstance = pos end
+					else
+						if pos.instance == last.instance and closeness[j] ~= false then
+							local dx, dy = last.wx - pos.wx, last.wy - pos.wy
+							-- false: there is already one at the same position
+							closeness[j] = (dx ~= 0 or dy ~= 0) and (closeness[j] or 0) + 1 / (dx * dx + dy * dy)
+						end
+						if not bestCloseness or (closeness[j] and closeness[j] < bestCloseness) then
+							best, bestCloseness = pos, closeness[j]
+						end
+					end
+				end
+			end
+			last = otherInstance or best
+			last.selected = true
+			hasPosition[last.instance] = true
+			table.insert(positions2, last)
 		end
 		if addon.debugging then print("LIME: limited " .. #positions .. " positions to " .. #positions2 .. " positions. x = " .. wx .. " y = " .. wy) end
 		positions = positions2
