@@ -345,6 +345,7 @@ end
 -- crazy arrow does: measure how much the distance shrinks per second and average it over a
 -- couple of samples to smooth out jitter, then divide the remaining distance by that speed.
 local ETA_SAMPLE_INTERVAL = 1.0 -- seconds between speed samples
+local ETA_MAX = 6000 -- seconds; longer means the player is hardly approaching the target
 function M.updateArrowETA(active, dist2, elapsed)
 	if not active or dist2 == nil then
 		M.arrowLastETADistance = nil
@@ -373,8 +374,9 @@ function M.updateArrowETA(active, dist2, elapsed)
 		M.arrowETAThrottle = 0
 	end
 
-	if M.arrowSpeed and M.arrowSpeed > 0 then
-		local eta = dist / M.arrowSpeed
+	local eta = M.arrowSpeed and M.arrowSpeed > 0 and dist / M.arrowSpeed
+	-- a speed just above 0 gives a huge number, which string.format cannot store as an integer
+	if eta and eta < ETA_MAX then
 		M.arrowETAText = string.format("%d:%02d", math.floor(eta / 60), math.floor(eta % 60))
 	else
 		M.arrowETAText = nil
